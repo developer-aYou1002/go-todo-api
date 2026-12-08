@@ -109,7 +109,8 @@ func main() {
 	}
 
 	log.Printf("服务监听端口 %s", port)
-	log.Fatal(http.ListenAndServe(":"+port, requireAPIToken(mux, token)))
+	handler := logRequests(requireAPIToken(mux, token))
+	log.Fatal(http.ListenAndServe(":"+port, handler))
 }
 
 func openDB() (*pgxpool.Pool, error) {
