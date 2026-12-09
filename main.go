@@ -30,73 +30,6 @@ func main() {
 		log.Fatalf("连接数据库失败：%v", err)
 	}
 	defer db.Close()
-	mux := http.NewServeMux()
-
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Write([]byte("go is running\n"))
-	})
-
-	mux.HandleFunc("GET /todos", func(w http.ResponseWriter, r *http.Request) {
-		result, err := listTodos(r.Context(), db)
-		if err != nil {
-			log.Printf("查询待办事项失败：%v", err)
-			http.Error(w, "查询待办事项失败", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(result); err != nil {
-			log.Printf("输出待办事项失败：%v", err)
-		}
-	})
-	mux.HandleFunc("POST /todos", func(w http.ResponseWriter, r *http.Request) {
-		var input struct {
-			Title string `json:"title"`
-		}
-
-		decoder := json.NewDecoder(r.Body)
-		if err := decoder.Decode(&input); err != nil {
-			http.Error(w, "请求体必须是有效的 JSON 对象", http.StatusBadRequest)
-			return
-		}
-		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-			http.Error(w, "请求体只能包含一个 JSON 对象", http.StatusBadRequest)
-			return
-		}
-
-		title := strings.TrimSpace(input.Title)
-		if title == "" {
-			http.Error(w, "标题不能为空", http.StatusBadRequest)
-			return
-		}
-
-		var todo Todo
-		err := db.QueryRow(
-			r.Context(),
-			`INSERT INTO todos (title) VALUES ($1) RETURNING id, title, done`,
-			title,
-		).Scan(&todo.ID, &todo.Title, &todo.Done)
-		if err != nil {
-			log.Printf("保存待办事项失败：%v", err)
-			http.Error(w, "保存待办事项失败", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		if err := json.NewEncoder(w).Encode(todo); err != nil {
-			log.Printf("输出新待办事项失败：%v", err)
-		}
-	})
-
-	mux.HandleFunc("PATCH /todos/{id}/done", func(w http.ResponseWriter, r *http.Request) {
-		completeTodo(w, r, db)
-	})
-
-	mux.HandleFunc("DELETE /todos/{id}", func(w http.ResponseWriter, r *http.Request) {
-		deleteTodo(w, r, db)
-	})
 
 	token := os.Getenv("TODO_API_TOKEN")
 	if token == "" {
@@ -109,8 +42,7 @@ func main() {
 	}
 
 	log.Printf("服务监听端口 %s", port)
-	handler := logRequests(requireAPIToken(mux, token))
-	log.Fatal(http.ListenAndServe(":"+port, handler))
+	log.Fatal(http.ListenAndServe(":"+port, newHandler(db, token)))
 }
 
 func openDB() (*pgxpool.Pool, error) {
@@ -225,4 +157,78 @@ func requireAPIToken(next http.Handler, token string) http.Handler {
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func newHandler(db *pgxpool.Pool, token string) http.Handler {
+	// 把 mux 的创建和全部路由注册移到这里。
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write([]byte("go is running\n"))
+	})
+
+	mux.HandleFunc("GET /todos", func(w http.ResponseWriter, r *http.Request) {
+		result, err := listTodos(r.Context(), db)
+		if err != nil {
+			log.Printf("查询待办事项失败：%v", err)
+			http.Error(w, "查询待办事项失败", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(result); err != nil {
+			log.Printf("输出待办事项失败：%v", err)
+		}
+	})
+	mux.HandleFunc("POST /todos", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Title string `json:"title"`
+		}
+
+		decoder := json.NewDecoder(r.Body)
+		if err := decoder.Decode(&input); err != nil {
+			http.Error(w, "请求体必须是有效的 JSON 对象", http.StatusBadRequest)
+			return
+		}
+		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+			http.Error(w, "请求体只能包含一个 JSON 对象", http.StatusBadRequest)
+			return
+		}
+
+		title := strings.TrimSpace(input.Title)
+		if title == "" {
+			http.Error(w, "标题不能为空", http.StatusBadRequest)
+			return
+		}
+
+		var todo Todo
+		err := db.QueryRow(
+			r.Context(),
+			`INSERT INTO todos (title) VALUES ($1) RETURNING id, title, done`,
+			title,
+		).Scan(&todo.ID, &todo.Title, &todo.Done)
+		if err != nil {
+			log.Printf("保存待办事项失败：%v", err)
+			http.Error(w, "保存待办事项失败", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		if err := json.NewEncoder(w).Encode(todo); err != nil {
+			log.Printf("输出新待办事项失败：%v", err)
+		}
+	})
+
+	mux.HandleFunc("PATCH /todos/{id}/done", func(w http.ResponseWriter, r *http.Request) {
+		completeTodo(w, r, db)
+	})
+
+	mux.HandleFunc("DELETE /todos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		deleteTodo(w, r, db)
+	})
+
+	return logRequests(requireAPIToken(mux, token))
 }
